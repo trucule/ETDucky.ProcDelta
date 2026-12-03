@@ -280,6 +280,23 @@ public sealed class EnvironmentalCapture : IDisposable
     internal void WireCallbacks(TraceEventSource source)
     {
         var kernel = source.Kernel;
+        WireProcessCallbacks(kernel);
+
+        // Registry — Status is non-zero on failure.
+        kernel.RegistryQueryValue += d => RecordRegistry(d, "QueryValue");
+        kernel.RegistrySetValue += d => RecordRegistry(d, "SetValue");
+        kernel.RegistryOpen += d => RecordRegistry(d, "OpenKey");
+        kernel.RegistryCreate += d => RecordRegistry(d, "CreateKey");
+        kernel.RegistryDelete += d => RecordRegistry(d, "DeleteKey");
+        kernel.RegistryDeleteValue += d => RecordRegistry(d, "DeleteValue");
+
+        WireFileCallbacks(kernel);
+        WireNetworkCallbacks(kernel);
+    }
+
+    // Split out of WireCallbacks: process start, rundown and stop.
+    private void WireProcessCallbacks(KernelTraceEventParser kernel)
+    {
         // Process lifetime — feeds the tracker so it picks up children
         // of already-matched processes. The tracker is the gate; only
         // events whose PID is currently tracked make it into the session.
@@ -339,15 +356,11 @@ public sealed class EnvironmentalCapture : IDisposable
             }
             _tracker.OnProcessStop(data.ProcessID);
         };
+    }
 
-        // Registry — Status is non-zero on failure.
-        kernel.RegistryQueryValue += d => RecordRegistry(d, "QueryValue");
-        kernel.RegistrySetValue += d => RecordRegistry(d, "SetValue");
-        kernel.RegistryOpen += d => RecordRegistry(d, "OpenKey");
-        kernel.RegistryCreate += d => RecordRegistry(d, "CreateKey");
-        kernel.RegistryDelete += d => RecordRegistry(d, "DeleteKey");
-        kernel.RegistryDeleteValue += d => RecordRegistry(d, "DeleteValue");
-
+    // Split out of WireCallbacks: file create and delete, completed by the operation-end event.
+    private void WireFileCallbacks(KernelTraceEventParser kernel)
+    {
         // File I/O — Init events carry the path + IRP, OperationEnd
         // carries the NTSTATUS. Same IRP links the pair.
         kernel.FileIOCreate += data =>
@@ -397,7 +410,11 @@ public sealed class EnvironmentalCapture : IDisposable
                 TimestampUtc = pending.TimestampUtc,
             });
         };
+    }
 
+    // Split out of WireCallbacks: TCP connects, IPv4 and IPv6, and connect failures.
+    private void WireNetworkCallbacks(KernelTraceEventParser kernel)
+    {
         // Network — TCP connects (IPv4 + IPv6). The kernel's Connect
         // events only fire for SUCCESSFUL connections, so per-target
         // failure diagnosis comes from the diff engine's missing-

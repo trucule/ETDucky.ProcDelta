@@ -309,16 +309,7 @@ public static class Cli
         var duration = o.GetInt("duration");
         var timeout = o.GetInt("timeout") ?? 600;
 
-        if (string.IsNullOrWhiteSpace(pattern) && string.IsNullOrWhiteSpace(launch))
-        {
-            UsageError("Give --pattern or --launch.");
-            return null;
-        }
-        if (string.IsNullOrWhiteSpace(launch) && duration is null)
-        {
-            UsageError("Give --duration, or --launch so the capture can end when the app exits.");
-            return null;
-        }
+        if (!CaptureOptionsUsable(pattern, launch, duration)) return null;
         if (string.IsNullOrWhiteSpace(pattern)) pattern = ProcessLauncher.PatternFor(launch!);
 
         EnvironmentalCapture.CleanupOrphanedSessions();
@@ -326,11 +317,54 @@ public static class Cli
         var tracker = new ProcessTracker(pattern);
         var session = new CaptureSession { ProcessPattern = pattern, ActionDescription = actionDescription };
         var kernel = new EnvironmentalCapture(tracker, session);
-        AppRuntimeCapture? app = null;
 
         var faulted = string.Empty;
         kernel.Faulted += m => faulted = m;
 
+        if (!TryStartKernel(kernel)) return null;
+
+        var app = TryStartAppRuntime(tracker, session);
+
+        Console.WriteLine($"Capturing pattern '{pattern}'...");
+        if (!string.IsNullOrWhiteSpace(launch) && !await LaunchTargetAsync(o, launch!, kernel, app)) return null;
+
+        await WaitForCaptureEndAsync(tracker, duration, timeout, () => faulted);
+
+        await kernel.StopAsync();
+        if (app is not null) await app.StopAsync();
+
+        var outcome = new CaptureOutcome
+        {
+            Session = session,
+            Kernel = kernel,
+            RegistryValues = kernel.RegistryValues,
+            EventsLost = kernel.EventsLost,
+            Delivered = app?.DeliveredSummary ?? "(app-runtime capture unavailable)",
+        };
+        app?.Dispose();
+        return outcome;
+    }
+
+    // Split out of CaptureAsync: --pattern or --launch is required, and without --launch,
+    // --duration too, since nothing else would end the capture.
+    private static bool CaptureOptionsUsable(string? pattern, string? launch, int? duration)
+    {
+        if (string.IsNullOrWhiteSpace(pattern) && string.IsNullOrWhiteSpace(launch))
+        {
+            UsageError("Give --pattern or --launch.");
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(launch) && duration is null)
+        {
+            UsageError("Give --duration, or --launch so the capture can end when the app exits.");
+            return false;
+        }
+        return true;
+    }
+
+    // Split out of CaptureAsync. Disposes the session when it cannot start.
+    private static bool TryStartKernel(EnvironmentalCapture kernel)
+    {
         try
         {
             kernel.Start();
@@ -339,48 +373,62 @@ public static class Cli
         {
             Console.Error.WriteLine("Access denied. record and compare must run as Administrator.");
             kernel.Dispose();
-            return null;
+            return false;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Could not start the kernel session: {ex.GetType().Name}: {ex.Message}");
             kernel.Dispose();
-            return null;
+            return false;
         }
+        return true;
+    }
 
+    // Split out of CaptureAsync. Null when the app-runtime session is unavailable; the
+    // capture continues kernel-only.
+    private static AppRuntimeCapture? TryStartAppRuntime(ProcessTracker tracker, CaptureSession session)
+    {
         try
         {
-            app = new AppRuntimeCapture(tracker, session);
+            var app = new AppRuntimeCapture(tracker, session);
             app.Start();
+            return app;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"App-runtime capture unavailable, continuing kernel-only: {ex.Message}");
-            app = null;
+            return null;
         }
+    }
 
-        Console.WriteLine($"Capturing pattern '{pattern}'...");
-        if (!string.IsNullOrWhiteSpace(launch))
+    // Split out of CaptureAsync. False, with both sessions stopped and disposed, when the
+    // target did not start.
+    private static async Task<bool> LaunchTargetAsync(CliOptions o, string launch, EnvironmentalCapture kernel, AppRuntimeCapture? app)
+    {
+        await Task.Delay(500); // let both sessions settle before the target starts
+        var result = ProcessLauncher.Launch(launch, o.Get("args"));
+        Console.WriteLine(result.Note);
+        if (!result.Started)
         {
-            await Task.Delay(500); // let both sessions settle before the target starts
-            var result = ProcessLauncher.Launch(launch!, o.Get("args"));
-            Console.WriteLine(result.Note);
-            if (!result.Started)
-            {
-                await kernel.StopAsync();
-                if (app is not null) await app.StopAsync();
-                app?.Dispose();
-                kernel.Dispose();
-                return null;
-            }
+            await kernel.StopAsync();
+            if (app is not null) await app.StopAsync();
+            app?.Dispose();
+            kernel.Dispose();
+            return false;
         }
+        return true;
+    }
 
+    // Split out of CaptureAsync: until --duration elapses, or with --launch until the tracked
+    // tree has come and gone (or --timeout), or until a session faults.
+    private static async Task WaitForCaptureEndAsync(ProcessTracker tracker, int? duration, int timeout, Func<string> faulted)
+    {
         var started = DateTime.UtcNow;
         var sawTree = tracker.TrackedCount > 0;
         while (true)
         {
             await Task.Delay(250);
-            if (faulted.Length > 0) { Console.Error.WriteLine("Capture stopped: " + faulted); break; }
+            if (faulted().Length > 0) { Console.Error.WriteLine("Capture stopped: " + faulted()); break; }
 
             var elapsed = DateTime.UtcNow - started;
             if (duration is int d && elapsed >= TimeSpan.FromSeconds(d)) break;
@@ -399,19 +447,5 @@ public static class Cli
                 }
             }
         }
-
-        await kernel.StopAsync();
-        if (app is not null) await app.StopAsync();
-
-        var outcome = new CaptureOutcome
-        {
-            Session = session,
-            Kernel = kernel,
-            RegistryValues = kernel.RegistryValues,
-            EventsLost = kernel.EventsLost,
-            Delivered = app?.DeliveredSummary ?? "(app-runtime capture unavailable)",
-        };
-        app?.Dispose();
-        return outcome;
     }
 }

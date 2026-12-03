@@ -84,20 +84,89 @@ public static class DiffEngine
         // value content, whatever targets the file names.
         var inspect = options ?? InspectOptions.Default;
 
-        var byKey = new Dictionary<string, Baseline.Entry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var e in baseline.Entries)
-        {
-            byKey[CaptureSession.ComposeKey(e.Kind, e.Target, e.Operation, e.Detail)] = e;
-        }
+        var byKey = IndexBaseline(baseline);
 
         var liveAggregates = capture.SnapshotAggregates();
         var liveKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rootExit = capture.LastRootExitUtc;
         var liveReach = capture.TrackedActivity + ReachGrace;
-        var matched = 0;
 
         // ── Pass 1: live to baseline ────────────────────────────────────
         var pending = new List<PendingCandidate>();
+        var matched = CollectLiveCandidates(liveAggregates, byKey, rootExit, liveKeys, pending);
+
+        // ── Pass 2: baseline to live (missing dependencies) ─────────────
+        // A successful access the working machine made that this run never
+        // attempted. "Stop" entries are skipped (an unexited process is not
+        // a missing dependency), and so is anything the baseline first saw
+        // after the point this run reached.
+        //
+        // Service lifecycle entries are transitions, recorded system-wide
+        // during the window. Only a start can be a dependency. A start the
+        // baseline saw is not missing when the service is running now (it
+        // was already up, so there was no start to record). When it is not
+        // running, the finding is a candidate only if nothing could start
+        // it (disabled or not installed); a service that can be started on
+        // demand may simply have been started by something unrelated during
+        // the baseline window, so that case is informational.
+        var servicesAlreadyRunning = new List<string>();
+        var skippedAfterReach = CollectMissingDependencies(
+            baseline, liveKeys, liveReach, inspect, serviceState, pending, servicesAlreadyRunning);
+
+        // ── Enrichment: live state, in parallel ─────────────────────────
+        var liveStates = InspectLiveStates(pending, inspect);
+
+        var ordered = ToOrderedCandidates(pending, liveStates);
+
+        return new DiagnosisReport
+        {
+            BaselineSource = baselineSource,
+            AppName = baseline.AppName,
+            ProcessPattern = baseline.ProcessPattern,
+            ActionDescription = baseline.ActionDescription,
+            CaptureHost = Environment.MachineName,
+            BaselineHost = baseline.RecordedOn,
+            BaselineAppImage = baseline.AppImagePath,
+            BaselineAppVersion = baseline.AppVersion,
+            CaptureAppImage = capture.AppImagePath,
+            CaptureAppVersion = capture.AppVersion,
+            BaselineOsBuild = baseline.OsBuild,
+            CaptureOsBuild = inspect.InspectLive ? HostInfo.OsBuild() : string.Empty,
+            BaselineDuration = baseline.Duration,
+            CaptureDuration = capture.Duration,
+            BaselineActivity = TimeSpan.FromSeconds(baseline.TrackedActivitySeconds),
+            CaptureActivity = capture.TrackedActivity,
+            CaptureAccessCount = liveAggregates.Count,
+            BaselineEntryCount = baseline.Entries.Count,
+            MatchedEntryCount = matched,
+            SkippedAfterReach = skippedAfterReach,
+            ServicesAlreadyRunning = servicesAlreadyRunning,
+            RootExitObserved = rootExit.HasValue,
+            NetworkProbed = inspect.AllowNetwork,
+            RegistryValuesShown = inspect.ShowRegistryValues,
+            LiveStateInspected = inspect.InspectLive,
+            Candidates = ordered,
+        };
+    }
+
+    // Split out of Compare.
+    private static Dictionary<string, Baseline.Entry> IndexBaseline(Baseline baseline)
+    {
+        var byKey = new Dictionary<string, Baseline.Entry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in baseline.Entries)
+        {
+            byKey[CaptureSession.ComposeKey(e.Kind, e.Target, e.Operation, e.Detail)] = e;
+        }
+        return byKey;
+    }
+
+    // Split out of Compare: pass 1, live to baseline. Returns how many live accesses the
+    // baseline also has.
+    private static int CollectLiveCandidates(
+        List<AggregatedAccess> liveAggregates, Dictionary<string, Baseline.Entry> byKey,
+        DateTime? rootExit, HashSet<string> liveKeys, List<PendingCandidate> pending)
+    {
+        var matched = 0;
         foreach (var live in liveAggregates)
         {
             var key = CaptureSession.ComposeKey(live.Kind, live.Target, live.Operation, live.Detail);
@@ -123,23 +192,17 @@ public static class DiffEngine
                 BaselineFirstSeenMs = baselineEntry?.FirstSeenOffsetMs ?? -1,
             });
         }
+        return matched;
+    }
 
-        // ── Pass 2: baseline to live (missing dependencies) ─────────────
-        // A successful access the working machine made that this run never
-        // attempted. "Stop" entries are skipped (an unexited process is not
-        // a missing dependency), and so is anything the baseline first saw
-        // after the point this run reached.
-        //
-        // Service lifecycle entries are transitions, recorded system-wide
-        // during the window. Only a start can be a dependency. A start the
-        // baseline saw is not missing when the service is running now (it
-        // was already up, so there was no start to record). When it is not
-        // running, the finding is a candidate only if nothing could start
-        // it (disabled or not installed); a service that can be started on
-        // demand may simply have been started by something unrelated during
-        // the baseline window, so that case is informational.
+    // Split out of Compare: pass 2, baseline to live (missing dependencies). Returns how
+    // many baseline accesses were first seen after the point this run reached.
+    private static int CollectMissingDependencies(
+        Baseline baseline, HashSet<string> liveKeys, TimeSpan liveReach, InspectOptions inspect,
+        Func<string, ServiceState.Snapshot> serviceState, List<PendingCandidate> pending,
+        List<string> servicesAlreadyRunning)
+    {
         var skippedAfterReach = 0;
-        var servicesAlreadyRunning = new List<string>();
         foreach (var e in baseline.Entries)
         {
             if (e.Operation == "Stop") continue;
@@ -185,8 +248,12 @@ public static class DiffEngine
                 BaselineFirstSeenMs = e.FirstSeenOffsetMs,
             });
         }
+        return skippedAfterReach;
+    }
 
-        // ── Enrichment: live state, in parallel ─────────────────────────
+    // Split out of Compare: live state for each pending candidate, in parallel.
+    private static string[] InspectLiveStates(List<PendingCandidate> pending, InspectOptions inspect)
+    {
         var liveStates = new string[pending.Count];
         if (inspect.InspectLive)
         {
@@ -203,7 +270,12 @@ public static class DiffEngine
         {
             for (var i = 0; i < liveStates.Length; i++) liveStates[i] = OfflineLiveState;
         }
+        return liveStates;
+    }
 
+    // Split out of Compare: the report's candidates, ordered by severity, near-exit, target, detail.
+    private static List<DiagnosisReport.Candidate> ToOrderedCandidates(List<PendingCandidate> pending, string[] liveStates)
+    {
         var candidates = new List<DiagnosisReport.Candidate>(pending.Count);
         for (var i = 0; i < pending.Count; i++)
         {
@@ -227,42 +299,12 @@ public static class DiffEngine
             });
         }
 
-        var ordered = candidates
+        return candidates
             .OrderBy(c => (int)c.Severity)
             .ThenByDescending(c => c.NearExit)
             .ThenBy(c => c.Target, StringComparer.OrdinalIgnoreCase)
             .ThenBy(c => c.Detail, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-        return new DiagnosisReport
-        {
-            BaselineSource = baselineSource,
-            AppName = baseline.AppName,
-            ProcessPattern = baseline.ProcessPattern,
-            ActionDescription = baseline.ActionDescription,
-            CaptureHost = Environment.MachineName,
-            BaselineHost = baseline.RecordedOn,
-            BaselineAppImage = baseline.AppImagePath,
-            BaselineAppVersion = baseline.AppVersion,
-            CaptureAppImage = capture.AppImagePath,
-            CaptureAppVersion = capture.AppVersion,
-            BaselineOsBuild = baseline.OsBuild,
-            CaptureOsBuild = inspect.InspectLive ? HostInfo.OsBuild() : string.Empty,
-            BaselineDuration = baseline.Duration,
-            CaptureDuration = capture.Duration,
-            BaselineActivity = TimeSpan.FromSeconds(baseline.TrackedActivitySeconds),
-            CaptureActivity = capture.TrackedActivity,
-            CaptureAccessCount = liveAggregates.Count,
-            BaselineEntryCount = baseline.Entries.Count,
-            MatchedEntryCount = matched,
-            SkippedAfterReach = skippedAfterReach,
-            ServicesAlreadyRunning = servicesAlreadyRunning,
-            RootExitObserved = rootExit.HasValue,
-            NetworkProbed = inspect.AllowNetwork,
-            RegistryValuesShown = inspect.ShowRegistryValues,
-            LiveStateInspected = inspect.InspectLive,
-            Candidates = ordered,
-        };
     }
 
     /// <summary>
@@ -343,6 +385,31 @@ public static class DiffEngine
         }
         sb.AppendLine();
 
+        AppendIdentityLines(sb, report, B, Code);
+        AppendRunLines(sb, report, B);
+        sb.AppendLine();
+
+        if (report.Candidates.Count == 0)
+        {
+            sb.AppendLine("No environmental differences from the baseline were detected. " +
+                          "Either the recorded baseline matches this host exactly (unusual for a failing run) " +
+                          "or the failure isn't observable through the captured ETW providers.");
+            return sb.ToString();
+        }
+
+        AppendSeverityGroups(sb, report, plain, B, Code, Em);
+
+        sb.AppendLine(plain ? new string('-', 40) : "---");
+        sb.AppendLine();
+        var footer = "Generated by ETDucky.ProcDelta. Deterministic diff against an operator-recorded baseline.";
+        sb.AppendLine(plain ? footer : $"*{footer}*");
+        return sb.ToString();
+    }
+
+    // Split out of Render: what was compared, on which hosts, from which baseline.
+    private static void AppendIdentityLines(
+        StringBuilder sb, DiagnosisReport report, Func<string, string> B, Func<string, string> Code)
+    {
         sb.AppendLine(CultureInfo.InvariantCulture, $"- {B("Process pattern:")} {Code(report.ProcessPattern)}");
         if (!string.IsNullOrWhiteSpace(report.ActionDescription))
             sb.AppendLine(CultureInfo.InvariantCulture, $"- {B("Action:")} \"{report.ActionDescription}\"");
@@ -363,6 +430,11 @@ public static class DiffEngine
         }
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"- {B("Baseline source:")} {Code(report.BaselineSource)}");
+    }
+
+    // Split out of Render: how much of the baseline this run covered, and what was probed.
+    private static void AppendRunLines(StringBuilder sb, DiagnosisReport report, Func<string, string> B)
+    {
         sb.AppendLine(CultureInfo.InvariantCulture,
             $"- {B("Durations:")} baseline {report.BaselineDuration.TotalSeconds:0.0}s captured, {report.BaselineActivity.TotalSeconds:0.0}s of tracked activity; this run {report.CaptureDuration.TotalSeconds:0.0}s captured, {report.CaptureActivity.TotalSeconds:0.0}s of tracked activity, {report.CaptureAccessCount} distinct accesses");
 
@@ -384,16 +456,13 @@ public static class DiffEngine
         sb.AppendLine(CultureInfo.InvariantCulture, $"- {B("Registry values:")} {(report.RegistryValuesShown ? "shown" : "hidden (type, size and SHA-256 only)")}");
         if (!report.LiveStateInspected)
             sb.AppendLine(CultureInfo.InvariantCulture, $"- {B("Live state:")} not inspected (offline diff of two baselines)");
-        sb.AppendLine();
+    }
 
-        if (report.Candidates.Count == 0)
-        {
-            sb.AppendLine("No environmental differences from the baseline were detected. " +
-                          "Either the recorded baseline matches this host exactly (unusual for a failing run) " +
-                          "or the failure isn't observable through the captured ETW providers.");
-            return sb.ToString();
-        }
-
+    // Split out of Render: the candidates, highest severity first.
+    private static void AppendSeverityGroups(
+        StringBuilder sb, DiagnosisReport report, bool plain,
+        Func<string, string> B, Func<string, string> Code, Func<string, string> Em)
+    {
         var bySeverity = report.Candidates.GroupBy(c => c.Severity).OrderBy(g => (int)g.Key);
 
         foreach (var severity in bySeverity)
@@ -426,12 +495,6 @@ public static class DiffEngine
                 idx++;
             }
         }
-
-        sb.AppendLine(plain ? new string('-', 40) : "---");
-        sb.AppendLine();
-        var footer = "Generated by ETDucky.ProcDelta. Deterministic diff against an operator-recorded baseline.";
-        sb.AppendLine(plain ? footer : $"*{footer}*");
-        return sb.ToString();
     }
 
     private static string BuildSuffix(string build)

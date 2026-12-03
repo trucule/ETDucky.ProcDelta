@@ -1077,21 +1077,25 @@ public sealed class MainForm : Form
         if (_cmpStatus != null && _tabs.SelectedIndex == 1) { _cmpStatus.ForeColor = color; _cmpStatus.Text = msg; }
 
         if (_recLiveList != null && _tabs.SelectedIndex == 0)
-        {
-            // Tail of the most recent accesses, oldest at top: a locked
-            // snapshot, so the ETW threads can keep appending while we
-            // paint without tearing the underlying collection.
-            var tail = _session.SnapshotTail();
+            RefreshLiveList(_recLiveList, _session);
+    }
 
-            _recLiveList.BeginUpdate();
-            _recLiveList.Items.Clear();
-            foreach (var a in tail)
-            {
-                _recLiveList.Items.Add(FormatLiveRow(a));
-            }
-            if (_recLiveList.Items.Count > 0) _recLiveList.TopIndex = _recLiveList.Items.Count - 1;
-            _recLiveList.EndUpdate();
+    // Split out of UpdateStatusLabels.
+    private static void RefreshLiveList(ListBox list, CaptureSession session)
+    {
+        // Tail of the most recent accesses, oldest at top: a locked
+        // snapshot, so the ETW threads can keep appending while we
+        // paint without tearing the underlying collection.
+        var tail = session.SnapshotTail();
+
+        list.BeginUpdate();
+        list.Items.Clear();
+        foreach (var a in tail)
+        {
+            list.Items.Add(FormatLiveRow(a));
         }
+        if (list.Items.Count > 0) list.TopIndex = list.Items.Count - 1;
+        list.EndUpdate();
     }
 
     private static string FormatLiveRow(EnvironmentalAccess a)
