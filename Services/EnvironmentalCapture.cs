@@ -243,11 +243,10 @@ public sealed class EnvironmentalCapture : IDisposable
         try { _trace.Stop(noThrow: true); } catch { }
         if (_processTask is not null)
         {
-            var finished = await Task.WhenAny(_processTask, Task.Delay(TimeSpan.FromSeconds(10)));
-            if (finished != _processTask)
+            if (!await TaskWait.WaitAsync(_processTask, TimeSpan.FromSeconds(10)))
             {
                 try { _trace.Source.StopProcessing(); } catch { }
-                await Task.WhenAny(_processTask, Task.Delay(TimeSpan.FromSeconds(2)));
+                await TaskWait.WaitAsync(_processTask, TimeSpan.FromSeconds(2));
             }
         }
 

@@ -126,7 +126,7 @@ public sealed class AppRuntimeCapture : IDisposable
         _stopping = true;
         try { _trace.Source.StopProcessing(); } catch { }
         if (_processTask is not null)
-            await Task.WhenAny(_processTask, Task.Delay(TimeSpan.FromSeconds(2)));
+            await TaskWait.WaitAsync(_processTask, TimeSpan.FromSeconds(2));
         try { _trace.Dispose(); } catch { }
         _trace = null;
         _processTask = null;
