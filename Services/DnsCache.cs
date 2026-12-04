@@ -54,7 +54,7 @@ public sealed class DnsCache
         if (endpoint.Contains("://", StringComparison.Ordinal)) return endpoint;
 
         var split = endpoint.LastIndexOf(':');
-        if (split <= 0) return endpoint;
+        if (split == -1) return endpoint;
 
         var host = HostFor(endpoint.Substring(0, split));
         return host is null ? endpoint : string.Concat(host, endpoint.AsSpan(split));

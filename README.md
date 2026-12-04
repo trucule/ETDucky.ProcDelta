@@ -129,6 +129,21 @@ Packages are restored in locked mode in CI against the committed
 lock file fails the build. Update a lock file by running `dotnet restore`
 and committing the result.
 
+CI also holds the code to two more rules on every push and pull request:
+
+- No function is above cyclomatic complexity 15. To check locally:
+  `pip install lizard`, then `python tools/check-ccn.py`.
+- The mutation score is at least 95 percent. Stryker.NET makes small edits
+  to the logic files listed in
+  `tests/ETDucky.ProcDelta.Tests/stryker-config.json` and reruns the tests;
+  an edit no test notices counts against the score. To run it locally:
+  `dotnet tool install -g dotnet-stryker`, then `dotnet stryker` in the test
+  project folder.
+
+The window, the command runner, the ETW capture classes and the code that
+reads the host's registry, services, folders and processes are not mutation
+tested.
+
 ## Command line
 
 ```
@@ -410,6 +425,7 @@ ETDucky.ProcDelta/
 |-- MainForm.cs              Three tabs: Record, Compare, Help
 |-- Program.cs               Window, or Cli when arguments are given; crash log
 |-- Cli.cs                   record, compare, diff, replay
+|-- CliOptions.cs            Command-line parsing
 |-- app.manifest             requireAdministrator
 |-- app.ico
 |-- Models/

@@ -1,0 +1,123 @@
+# Diagnosis Report: Contoso App
+
+- **Process pattern:** `app.exe`
+- **Action:** "opened a document"
+- **Generated:** 2026-10-09 12:34:56 UTC
+- **Capture host:** BAD-PC; **Baseline host:** GOOD-PC (build 26100.1)
+- **App image:** `<PROGRAMFILES>\Contoso\app.exe`
+- **App version:** baseline 1.0.0; this run 1.1.0; **DIFFERS**
+- **Baseline source:** `C:\baselines\app.json`
+- **Durations:** baseline 60.0s captured, 50.0s of tracked activity; this run 12.3s captured, 9.5s of tracked activity, 0 distinct accesses
+- **Coverage:** 300 of 1,234 baseline accesses (24%) were also made in this run.
+  **Low coverage:** the runs may not be comparable (different action, app version or duration).
+- **Not evaluated:** 1,500 baseline accesses were first seen after the point this run reached (9.5s of activity) and are not listed as missing.
+- **Services already running:** Spooler, BITS. The baseline recorded a start for each; this host had them running before the action, so no start was needed and they are not listed as missing.
+- **Near-exit marking:** a tracked root process exited during this run; accesses in its final 2 seconds are marked
+- **Network probing:** enabled (TCP probes and network paths were checked)
+- **Registry values:** shown
+- **Live state:** not inspected (offline diff of two baselines)
+
+## High severity (8)
+
+### 1. Regression vs baseline: File `<WINDOWS>\single.dll`
+*Fired within 2 seconds of a tracked root process exiting (strong causal signal).*
+
+- **Operation:** Create
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Made by:** app.exe, helper.exe
+- **First seen in baseline:** 1.5s into tracked activity
+- **Live state now:** present
+
+### 2. Regression vs baseline: Registry `HKEY_LOCAL_MACHINE\SOFTWARE\Vendor\One`
+
+- **Operation:** QueryValue; detail: `InstallPath`
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **First seen in baseline:** 0.0s into tracked activity
+- **Live state now:** present
+
+### 3. Regression vs baseline: Registry `HKEY_LOCAL_MACHINE\SOFTWARE\Vendor` (4 values)
+*Includes accesses within 2 seconds of a tracked root process exiting.*
+
+- `alpha` QueryValue [near exit]; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `Midmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm...` QueryValue; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn` QueryValue; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `Zeta` QueryValue; baseline SUCCESS; this run ACCESS_DENIED; live: absent
+
+### 4. Regression vs baseline: File `D:\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
+
+- **Operation:** Create
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Live state now:** present
+
+### 4. Regression vs baseline: File `D:\bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...`
+
+- **Operation:** Create
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Live state now:** present
+
+## Medium severity (4)
+
+### 1. Missing dependency: Network `login.example.com` (3 endpoints)
+
+- `login.example.com:443` Connect; baseline SUCCESS; this run (not observed in this run); live: present
+- `login.example.com:80` Connect; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `login.example.com:8443` Connect; baseline SUCCESS; this run ACCESS_DENIED; live: present
+
+### 2. Value drift: Registry `HKEY_LOCAL_MACHINE\SOFTWARE\Vendor\Two`
+
+- **Operation:** QueryValue; detail: `Mode`
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Live state now:** present
+
+## Low severity (9)
+
+### 1. Novel failure (not in baseline): File `D:\dir` (3 entries)
+
+- `A.txt` Create; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `b.txt` Create; baseline (not in baseline); this run ACCESS_DENIED; live: present
+- `c.txt` Create; baseline SUCCESS; this run ACCESS_DENIED; live: present
+
+### 2. Novel failure (not in baseline): Unknown `\leaf` (3 entries)
+
+- `leaf` One; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `leaf` Two; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `leaf` Three; baseline SUCCESS; this run ACCESS_DENIED; live: present
+
+### 3. Novel failure (not in baseline): Unknown `dir\` (3 entries)
+
+- `dir\` One; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `dir\` Two; baseline SUCCESS; this run ACCESS_DENIED; live: present
+- `dir\` Three; baseline SUCCESS; this run ACCESS_DENIED; live: present
+
+## Informational (3)
+
+### 1. Missing dependency: Process `service:Spooler`
+*Service starts are recorded system-wide during the capture window, so this start may have been unrelated to the application. The service can be started on demand on this host.*
+
+- **Operation:** ServiceStart
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Live state now:** present
+
+### 2. Missing dependency: Process `<SYSTEM32>\tool.exe`
+
+- **Operation:** Start
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Live state now:** present
+
+### 3. 99: File `odd`
+
+- **Operation:** Create
+- **Baseline observed:** `SUCCESS`
+- **This run observed:** `ACCESS_DENIED`
+- **Live state now:** present
+
+---
+
+*Generated by ETDucky.ProcDelta. Deterministic diff against an operator-recorded baseline.*

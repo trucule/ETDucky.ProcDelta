@@ -72,12 +72,18 @@ public static class DiffEngine
     /// registry; tests inject an answer. Only consulted when
     /// <see cref="InspectOptions.InspectLive"/> is set.
     /// </param>
+    /// <param name="hashLiveValue">
+    /// How the engine reads and hashes a registry value on this host, given
+    /// the key and value name, for the value-drift check. Null means the
+    /// live registry; tests inject an answer.
+    /// </param>
     internal static DiagnosisReport Compare(
         Baseline baseline,
         CaptureSession capture,
         string baselineSource,
         InspectOptions? options,
-        Func<string, ServiceState.Snapshot> serviceState)
+        Func<string, ServiceState.Snapshot> serviceState,
+        Func<string, string, HashedValue?>? hashLiveValue = null)
     {
         // A baseline is untrusted input. Without explicit operator consent the
         // enrichment pass makes no network connection and prints no registry
@@ -93,7 +99,8 @@ public static class DiffEngine
 
         // ── Pass 1: live to baseline ────────────────────────────────────
         var pending = new List<PendingCandidate>();
-        var matched = CollectLiveCandidates(liveAggregates, byKey, rootExit, liveKeys, pending);
+        var matched = CollectLiveCandidates(
+            liveAggregates, byKey, rootExit, liveKeys, pending, hashLiveValue ?? RegistryValueCache.HashLiveValue);
 
         // ── Pass 2: baseline to live (missing dependencies) ─────────────
         // A successful access the working machine made that this run never
@@ -164,7 +171,8 @@ public static class DiffEngine
     // baseline also has.
     private static int CollectLiveCandidates(
         List<AggregatedAccess> liveAggregates, Dictionary<string, Baseline.Entry> byKey,
-        DateTime? rootExit, HashSet<string> liveKeys, List<PendingCandidate> pending)
+        DateTime? rootExit, HashSet<string> liveKeys, List<PendingCandidate> pending,
+        Func<string, string, HashedValue?> hashLiveValue)
     {
         var matched = 0;
         foreach (var live in liveAggregates)
@@ -175,7 +183,7 @@ public static class DiffEngine
             byKey.TryGetValue(key, out var baselineEntry);
             if (baselineEntry is not null) matched++;
 
-            var classification = Classify(baselineEntry, live);
+            var classification = Classify(baselineEntry, live, hashLiveValue);
             if (classification is null) continue;
 
             pending.Add(new PendingCandidate
@@ -612,7 +620,8 @@ public static class DiffEngine
         return delta >= TimeSpan.Zero && delta <= NearExitWindow;
     }
 
-    private static DiagnosisReport.Classification? Classify(Baseline.Entry? baseline, AggregatedAccess live)
+    private static DiagnosisReport.Classification? Classify(
+        Baseline.Entry? baseline, AggregatedAccess live, Func<string, string, HashedValue?> hashLiveValue)
     {
         var liveSucceeded = ResultSemantics.EverSucceeded(live.Results, live.Operation);
 
@@ -639,7 +648,7 @@ public static class DiffEngine
             && (baseline.Operation == "QueryValue" || baseline.Operation == "SetValue")
             && !string.IsNullOrEmpty(baseline.Detail))
         {
-            var live2 = RegistryValueCache.HashLiveValue(baseline.Target, baseline.Detail);
+            var live2 = hashLiveValue(baseline.Target, baseline.Detail);
             if (live2 is not null && !string.Equals(live2.Hash, baseline.ValueHash, StringComparison.OrdinalIgnoreCase))
             {
                 return DiagnosisReport.Classification.ValueDrift;

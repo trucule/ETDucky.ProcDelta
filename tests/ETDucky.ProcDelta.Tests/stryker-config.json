@@ -1,0 +1,28 @@
+{
+  "stryker-config": {
+    "project": "ETDucky.ProcDelta.csproj",
+    "configuration": "Release",
+    "mutation-level": "Standard",
+    "mutate": [
+      "Services/DiffEngine.cs",
+      "Services/BaselineLoader.cs",
+      "Services/BaselineScrubber.cs",
+      "Services/TargetScrubber.cs",
+      "Services/DnsCache.cs",
+      "Services/ResultSemantics.cs",
+      "Services/StorageArtifacts.cs",
+      "Models/CaptureSession.cs",
+      "CliOptions.cs"
+    ],
+    "reporters": [
+      "progress",
+      "cleartext",
+      "html"
+    ],
+    "thresholds": {
+      "high": 98,
+      "low": 96,
+      "break": 95
+    }
+  }
+}

@@ -72,3 +72,28 @@ jobs:
           # files land here instead of inside the bundle. The portable
           # release ships the exe alone; this listing shows what is left out.
           Get-ChildItem publish | Select-Object Name, Length
+
+  # Mutation testing: Stryker changes the logic files listed in
+  # tests/ETDucky.ProcDelta.Tests/stryker-config.json one small edit at a
+  # time and reruns the tests. The run fails when fewer than 95 percent of
+  # those edits are caught. Not in the list: the window, the command
+  # runner, the ETW capture classes, and the code that reads this host's
+  # registry, services, folders and processes.
+  mutation:
+    name: Mutation score (break below 95)
+    runs-on: windows-2022
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Stryker.NET
+        run: dotnet tool install --global dotnet-stryker --version 5.1.0
+
+      - name: Run Stryker
+        working-directory: tests/ETDucky.ProcDelta.Tests
+        run: dotnet stryker

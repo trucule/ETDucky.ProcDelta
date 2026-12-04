@@ -1,0 +1,14 @@
+Diagnosis Report: A
+===================
+
+- Process pattern: a.exe
+- Generated: 2026-10-09 12:34:56 UTC
+- Capture host: H1 (build 26200.5); Baseline host: H2
+- Baseline source: ref.json
+- Durations: baseline 1.0s captured, 0.0s of tracked activity; this run 2.0s captured, 0.0s of tracked activity, 0 distinct accesses
+- Coverage: 0 of 0 baseline accesses (0%) were also made in this run.
+- Near-exit marking: no tracked root process exited during this run; nothing is marked near-exit
+- Network probing: disabled (TCP probes and network paths were skipped)
+- Registry values: hidden (type, size and SHA-256 only)
+
+No environmental differences from the baseline were detected. Either the recorded baseline matches this host exactly (unusual for a failing run) or the failure isn't observable through the captured ETW providers.

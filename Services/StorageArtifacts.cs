@@ -40,6 +40,6 @@ public static class StorageArtifacts
         if (string.IsNullOrEmpty(path)) return path;
         var lastSeparator = path.LastIndexOfAny(PathSeparators);
         var colon = path.IndexOf(':', Math.Max(2, lastSeparator + 1));
-        return colon > 0 ? path.Substring(0, colon) : path;
+        return colon == -1 ? path : path.Substring(0, colon);
     }
 }

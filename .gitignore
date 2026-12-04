@@ -37,3 +37,6 @@ release-procdelta.ps1
 *.etl
 *.etlx
 *.baseline.json
+
+# Mutation testing reports
+StrykerOutput/

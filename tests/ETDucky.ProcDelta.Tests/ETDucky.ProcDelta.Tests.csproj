@@ -37,4 +37,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\ETDucky.ProcDelta.csproj" />
   </ItemGroup>
+  <!-- Expected text for the snapshot tests; see Snapshot.cs. -->
+  <ItemGroup>
+    <None Include="Snapshots\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
