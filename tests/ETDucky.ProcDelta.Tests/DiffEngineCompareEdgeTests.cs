@@ -189,4 +189,18 @@ public class DiffEngineCompareEdgeTests
         Assert.Equal(DiagnosisReport.Classification.Regression, c.Classification);
         Assert.Empty(asked);
     }
+
+    [Fact]
+    public void Without_an_injected_hasher_the_registry_is_asked_and_a_missing_value_is_not_drift()
+    {
+        var entry = ValueEntry("QueryValue", "InstallPath", "sha256:aaa");
+        entry = new Baseline.Entry
+        {
+            Kind = entry.Kind, Target = @"HKEY_LOCAL_MACHINE\SOFTWARE\ETDucky.ProcDelta.Tests\Missing", Operation = entry.Operation,
+            Detail = entry.Detail, Result = entry.Result, AccessCount = entry.AccessCount, Results = entry.Results,
+            FirstSeenOffsetMs = 0, LastSeenOffsetMs = 0, ValueHash = entry.ValueHash, ValueType = entry.ValueType,
+        };
+        var s = Session(TestData.Access(entry.Kind, entry.Target, entry.Operation, "SUCCESS", T0.AddSeconds(1), detail: entry.Detail));
+        Assert.Empty(DiffEngine.Compare(TestData.BaselineWith(entry), s, "t", Offline).Candidates);
+    }
 }

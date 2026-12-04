@@ -81,4 +81,16 @@ public class SmallServicesEdgeTests
     [InlineData(@"z:\data\file.txt")]
     public void A_drive_root_or_deeper_is_an_untokenised_path(string target)
         => Assert.Equal(BaselineScrubber.ReasonUntokenisedPath, Assert.Single(Findings(AccessKind.Process, target)).Reason);
+
+    [Fact]
+    public void Dns_cache_trims_space_around_the_query_name_before_the_trailing_dot()
+    {
+        var cache = new DnsCache();
+        cache.Record("  CDN.Example.com.  ", "type: 1 93.184.216.34;");
+        Assert.Equal("cdn.example.com", cache.HostFor("93.184.216.34"));
+    }
+
+    [Fact]
+    public void Dns_addresses_are_read_through_a_trailing_line_break()
+        => Assert.Equal(["93.184.216.34"], DnsCache.ParseAddresses("type: 1 93.184.216.34\r\n"));
 }

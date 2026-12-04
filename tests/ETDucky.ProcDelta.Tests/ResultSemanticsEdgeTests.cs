@@ -55,4 +55,11 @@ public class ResultSemanticsEdgeTests
         var results = new Dictionary<string, int> { ["ZED"] = 3, ["alpha"] = 1, ["BETA"] = 3, ["GONE"] = 0 };
         Assert.Equal("BETA x3, ZED x3, alpha", ResultSemantics.Describe(results));
     }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData(" success ")]
+    [InlineData("\tSUCCESS\r\n")]
+    public void Space_around_an_outcome_is_ignored(string raw)
+        => Assert.Equal(ResultSemantics.Success, ResultSemantics.NormalizeOutcome(raw));
 }

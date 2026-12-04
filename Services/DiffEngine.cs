@@ -685,9 +685,9 @@ public static class DiffEngine
     {
         public DiagnosisReport.Classification Classification { get; init; }
         public AccessKind Kind { get; init; }
-        public string Target { get; init; } = string.Empty;
-        public string Operation { get; init; } = string.Empty;
-        public string Detail { get; init; } = string.Empty;
+        public required string Target { get; init; }
+        public required string Operation { get; init; }
+        public required string Detail { get; init; }
         public IReadOnlyDictionary<string, int> BaselineResults { get; init; } = NoResults;
         public IReadOnlyDictionary<string, int> CaptureResults { get; init; } = NoResults;
         public IReadOnlyList<string> Images { get; init; } = Array.Empty<string>();

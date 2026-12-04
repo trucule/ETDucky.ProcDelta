@@ -70,7 +70,9 @@ public sealed class CaptureSession
     /// <summary>Span from the first tracked event to the last; zero when nothing was captured.</summary>
     public TimeSpan TrackedActivity
     {
-        get { lock (_sync) return _totalEvents > 0 ? _lastEventUtc - _firstEventUtc : TimeSpan.Zero; }
+        // 2026-12-04: both stamps are unset until the first event, so the
+        // difference is already zero for an empty session.
+        get { lock (_sync) return _lastEventUtc - _firstEventUtc; }
     }
 
     /// <summary>
@@ -111,8 +113,8 @@ public sealed class CaptureSession
             }
             agg.Observe(access.Result, access.TimestampUtc, access.ProcessImage);
 
-            if (_totalEvents == 0 || access.TimestampUtc < _firstEventUtc) _firstEventUtc = access.TimestampUtc;
-            if (access.TimestampUtc > _lastEventUtc) _lastEventUtc = access.TimestampUtc;
+            _firstEventUtc = _totalEvents == 0 ? access.TimestampUtc : Earlier(access.TimestampUtc, _firstEventUtc);
+            _lastEventUtc = Later(access.TimestampUtc, _lastEventUtc);
             _totalEvents++;
 
             if (_tail.Count == TailCapacity) _tail.Dequeue();
@@ -131,7 +133,7 @@ public sealed class CaptureSession
     {
         lock (_sync)
         {
-            if (_lastRootExitUtc is null || utc > _lastRootExitUtc.Value) _lastRootExitUtc = utc;
+            _lastRootExitUtc = _lastRootExitUtc is null ? utc : Later(utc, _lastRootExitUtc.Value);
         }
     }
 
@@ -159,14 +161,14 @@ public sealed class CaptureSession
             foreach (var e in baseline.Entries)
             {
                 var key = ComposeKey(e.Kind, e.Target, e.Operation, e.Detail);
-                var first = e.FirstSeenOffsetMs >= 0 ? origin.AddMilliseconds(e.FirstSeenOffsetMs) : origin;
+                var first = origin.AddMilliseconds(Math.Max(0, e.FirstSeenOffsetMs));
                 var last = e.LastSeenOffsetMs >= 0 ? origin.AddMilliseconds(e.LastSeenOffsetMs) : first;
                 var agg = new Agg(e.Kind, e.Target, e.Operation, e.Detail, first);
-                agg.Import(e, first, last);
+                agg.Import(e, last);
                 _aggregates[key] = agg;
 
-                if (_totalEvents == 0 || first < _firstEventUtc) _firstEventUtc = first;
-                if (last > _lastEventUtc) _lastEventUtc = last;
+                _firstEventUtc = _totalEvents == 0 ? first : Earlier(first, _firstEventUtc);
+                _lastEventUtc = Later(last, _lastEventUtc);
                 _totalEvents += Math.Max(1, e.AccessCount);
             }
             if (_appImagePath.Length == 0)
@@ -215,6 +217,14 @@ public sealed class CaptureSession
         }
     }
 
+    // 2026-12-04: one home for the min/max of two timestamps. On a tie the
+    // current value is kept.
+    private static DateTime Earlier(DateTime candidate, DateTime current)
+        => candidate < current ? candidate : current;
+
+    private static DateTime Later(DateTime candidate, DateTime current)
+        => candidate > current ? candidate : current;
+
     private sealed class Agg
     {
         public readonly AccessKind Kind;
@@ -243,7 +253,7 @@ public sealed class CaptureSession
             Results.TryGetValue(result, out var n);
             Results[result] = n + 1;
             Count++;
-            if (utc < FirstTimestampUtc) FirstTimestampUtc = utc;
+            FirstTimestampUtc = Earlier(utc, FirstTimestampUtc);
             if (utc >= LastTimestampUtc)
             {
                 LastTimestampUtc = utc;
@@ -253,7 +263,7 @@ public sealed class CaptureSession
                 Images.Add(image);
         }
 
-        public void Import(Baseline.Entry e, DateTime first, DateTime last)
+        public void Import(Baseline.Entry e, DateTime last)
         {
             foreach (var kv in e.Results)
             {
@@ -263,7 +273,6 @@ public sealed class CaptureSession
             if (Results.Count == 0 && !string.IsNullOrEmpty(e.Result))
                 Results[e.Result] = Math.Max(1, e.AccessCount);
             Count = Math.Max(1, e.AccessCount);
-            FirstTimestampUtc = first;
             LastTimestampUtc = last;
             LastResult = e.Result;
             foreach (var img in e.Images)
@@ -280,7 +289,7 @@ public sealed class CaptureSession
                 Results[kv.Key] = n + kv.Value;
             }
             Count += other.Count;
-            if (other.FirstTimestampUtc < FirstTimestampUtc) FirstTimestampUtc = other.FirstTimestampUtc;
+            FirstTimestampUtc = Earlier(other.FirstTimestampUtc, FirstTimestampUtc);
             if (other.LastTimestampUtc >= LastTimestampUtc)
             {
                 LastTimestampUtc = other.LastTimestampUtc;

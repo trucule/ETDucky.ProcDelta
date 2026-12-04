@@ -97,3 +97,29 @@ jobs:
       - name: Run Stryker
         working-directory: tests/ETDucky.ProcDelta.Tests
         run: dotnet stryker
+
+      # Names each mutant the tests did not kill, so a failed gate says
+      # where to look. Never fails the job itself.
+      - name: List surviving mutants
+        if: always()
+        working-directory: tests/ETDucky.ProcDelta.Tests
+        shell: pwsh
+        run: |
+          try {
+            $report = Get-ChildItem StrykerOutput -Recurse -Filter mutation-report.json -ErrorAction Stop | Sort-Object LastWriteTime | Select-Object -Last 1
+            if (-not $report) { Write-Host 'No mutation report was written.'; exit 0 }
+            $json = Get-Content $report.FullName -Raw | ConvertFrom-Json
+            $count = 0
+            foreach ($file in $json.files.PSObject.Properties) {
+              foreach ($m in $file.Value.mutants) {
+                if ($m.status -eq 'Survived' -or $m.status -eq 'NoCoverage') {
+                  $count++
+                  Write-Host ("{0}:{1} [{2}] {3}: {4}" -f $file.Name, $m.location.start.line, $m.status, $m.mutatorName, $m.replacement)
+                }
+              }
+            }
+            Write-Host "$count mutants survived or had no coverage."
+          } catch {
+            Write-Host "Could not list mutants: $_"
+          }
+          exit 0

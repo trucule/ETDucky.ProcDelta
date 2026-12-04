@@ -184,4 +184,75 @@ public class CaptureSessionEdgeTests
         Assert.Equal("noted.exe", s.AppImagePath);
         Assert.Equal("9.9", s.AppVersion);
     }
+
+    [Fact]
+    public void A_new_session_has_empty_text_fields_and_no_matched_pids()
+    {
+        var s = new CaptureSession();
+        Assert.Equal(string.Empty, s.ProcessPattern);
+        Assert.Equal(string.Empty, s.ActionDescription);
+        Assert.Equal(string.Empty, s.AppImagePath);
+        Assert.Equal(string.Empty, s.AppVersion);
+        Assert.Equal(0, s.MatchedPidCount);
+    }
+
+    [Fact]
+    public void A_matched_pid_is_counted_once()
+    {
+        var s = Session();
+        s.AddMatchedPid(100);
+        s.AddMatchedPid(100);
+        s.AddMatchedPid(200);
+        Assert.Equal(2, s.MatchedPidCount);
+    }
+
+    [Fact]
+    public void A_root_image_without_a_path_or_version_is_stored_as_empty_and_can_still_be_set()
+    {
+        var s = Session();
+        s.NoteRootImage(null!, null!);
+        Assert.Equal(string.Empty, s.AppImagePath);
+        Assert.Equal(string.Empty, s.AppVersion);
+
+        s.NoteRootImage("app.exe", "1.2");
+        Assert.Equal("app.exe", s.AppImagePath);
+        Assert.Equal("1.2", s.AppVersion);
+    }
+
+    [Fact]
+    public void Events_that_arrive_out_of_order_still_give_the_first_and_last_time()
+    {
+        var s = Session();
+        s.Append(Net("10.0.0.1:443", 5));
+        s.Append(Net("10.0.0.2:443", 2));
+        s.Append(Net("10.0.0.3:443", 9));
+        s.Append(Net("10.0.0.4:443", 4));
+        Assert.Equal(T0.AddSeconds(2), s.FirstEventUtc);
+        Assert.Equal(T0.AddSeconds(9), s.LastEventUtc);
+        Assert.Equal(TimeSpan.FromSeconds(7), s.TrackedActivity);
+    }
+
+    [Fact]
+    public void An_earlier_root_exit_does_not_replace_a_later_one()
+    {
+        var s = Session();
+        s.NoteRootExit(T0.AddSeconds(8));
+        s.NoteRootExit(T0.AddSeconds(3));
+        Assert.Equal(T0.AddSeconds(8), s.LastRootExitUtc);
+        s.NoteRootExit(T0.AddSeconds(9));
+        Assert.Equal(T0.AddSeconds(9), s.LastRootExitUtc);
+    }
+
+    [Fact]
+    public void An_imported_entry_with_no_recorded_offsets_sits_at_the_session_start()
+    {
+        var s = Session();
+        s.ImportBaseline(BaselineWith(Entry(AccessKind.File, "a.dll", "Create", "", -1), Entry(AccessKind.File, "b.dll", "Create", "", 1500)));
+        var rows = s.SnapshotAggregates().OrderBy(r => r.Target, StringComparer.Ordinal).ToList();
+        Assert.Equal(T0, rows[0].FirstTimestampUtc);
+        Assert.Equal(T0, rows[0].LastTimestampUtc);
+        Assert.Equal(T0.AddMilliseconds(1500), rows[1].FirstTimestampUtc);
+        Assert.Equal(T0, s.FirstEventUtc);
+        Assert.Equal(T0.AddMilliseconds(1500), s.LastEventUtc);
+    }
 }

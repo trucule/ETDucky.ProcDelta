@@ -30,4 +30,8 @@ public class CliOptionsEdgeTests
         Assert.Equal(["=x"], o.Flags);
         Assert.Empty(o.Values);
     }
+
+    [Fact]
+    public void Space_around_the_verb_is_ignored()
+        => Assert.Equal("diff", CliOptions.Parse(["  Diff "]).Verb);
 }

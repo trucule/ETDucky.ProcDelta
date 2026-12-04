@@ -36,7 +36,6 @@ public static class BaselineLoader
     /// </summary>
     public static Baseline? TryLoad(string path, out string error)
     {
-        error = string.Empty;
         try
         {
             if (!File.Exists(path))
